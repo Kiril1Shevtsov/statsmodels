@@ -740,8 +740,9 @@ class FactorResults:
         Notes
         -----
         Warning: 'varimax', 'quartimax' and 'oblimin' are verified against R or
-        Stata. Some rotation methods such as promax do not produce the same
-        results as the R or Stata default functions.
+        Stata. Promax here uses power two and varimax without Kaiser
+        normalization, so its results need not agree with other software
+        using different defaults.
 
         See Also
         --------

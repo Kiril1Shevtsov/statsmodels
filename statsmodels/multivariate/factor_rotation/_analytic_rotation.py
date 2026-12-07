@@ -104,56 +104,48 @@ def procrustes(A, H):
 
 def promax(A, k=2):
     r"""
-    Performs promax rotation of the matrix :math:`A`.
-
-    This method was not very clear to me from the literature, this
-    implementation is as I understand it should work.
-
-    Promax rotation is performed in the following steps:
-
-    * Determine varimax rotated patterns :math:`V`.
-
-    * Construct a rotation target matrix :math:`|V_{ij}|^k/V_{ij}`
-
-    * Perform procrustes rotation towards the target to obtain T
-
-    * Determine the patterns
-
-    First, varimax rotation a target matrix :math:`H` is determined with
-    orthogonal varimax rotation.
-    Then, oblique target rotation is performed towards the target.
+    Perform Promax oblique rotation of a loading matrix.
 
     Parameters
     ----------
     A : ndarray
-        Non-rotated factors.
+        Unrotated loading matrix, with variables in rows and factors in columns.
     k : float, optional
-        Power parameter, should be positive.
+        Positive power applied to the absolute varimax loadings, preserving
+        their signs. With a power of one the result is the varimax pattern.
 
     Returns
     -------
-    ndarray
-        The rotated factors.
-    ndarray
-        The rotation matrix :math:`T`.
+    L : ndarray
+        Rotated pattern matrix.
+    T : ndarray
+        Oblique transformation in the convention of `rotate_factors`:
+        ``L @ T.T`` is `A` and ``T.T @ T`` is the factor correlation matrix.
+
+    Notes
+    -----
+    Starting with the varimax rotation :math:`V` (without Kaiser normalization),
+    fit the signed-power target :math:`H_{ij} = \mathrm{sign}(V_{ij}) |V_{ij}|^k`
+    by least squares. Rescale the solution so the factors have unit variance.
+
+    .. versionchanged:: 0.16.0
+       The target uses the specified power, including at zero loadings, and
+       the returned loadings are the oblique pattern, not the factor structure.
 
     References
     ----------
-    [1] Browne (2001) - An overview of analytic rotation in exploratory
-    factor analysis
-
-    [2] Navarra, Simoncini (2010) - A guide to empirical orthogonal functions
-    for climate data analysis
+    Hendrickson, A. E. and White, P. O. (1964). Promax: A quick method for
+    rotation to oblique simple structure. British Journal of Statistical
+    Psychology, 17, 65-70.
     """
     assert k > 0
-    # define rotation target using varimax rotation:
     from ._wrappers import rotate_factors
-    V, T = rotate_factors(A, "varimax")
-    H = np.abs(V)**k/V
-    # solve procrustes problem
-    S = procrustes(A, H)  # np.linalg.inv(A.T.dot(A)).dot(A.T).dot(H);
-    # normalize
-    d = np.sqrt(np.diag(np.linalg.inv(S.T.dot(S))))
-    D = np.diag(d)
-    T = np.linalg.inv(S.dot(D)).T
-    return A.dot(T), T
+
+    V, _ = rotate_factors(A, "varimax")
+    target = np.sign(V) * np.abs(V) ** k
+    coef = np.linalg.lstsq(A, target, rcond=None)[0]
+    # The factor transformation is the inverse transpose of the pattern
+    # transformation. Give each factor unit variance without changing L @ T.T.
+    T = np.linalg.inv(coef).T
+    scale = np.linalg.norm(T, axis=0)
+    return A @ (coef * scale), T / scale

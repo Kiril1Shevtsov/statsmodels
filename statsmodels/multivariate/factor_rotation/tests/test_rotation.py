@@ -1,8 +1,10 @@
 import unittest
 
 import numpy as np
+import pytest
 
 from statsmodels.multivariate.factor_rotation._analytic_rotation import (
+    promax,
     target_rotation,
 )
 from statsmodels.multivariate.factor_rotation._gpa_rotation import (
@@ -19,9 +21,32 @@ from statsmodels.multivariate.factor_rotation._gpa_rotation import (
 from statsmodels.multivariate.factor_rotation._wrappers import rotate_factors
 
 
-def test_rotateA_invalid_rotation_method_raises():
-    import pytest
+@pytest.mark.parametrize(
+    "k, scale, correlation",
+    [(2, np.sqrt(457) / 17, 168 / 457), (3, 25 * np.sqrt(305) / 273, 136 / 305)],
+)
+def test_promax_oblique_pattern(k, scale, correlation):
+    # Varimax leaves these symmetric rows unchanged. For k=2 the exact fit to
+    # the target has .84 on the diagonal and -.16 off it (.68 and -.16 for
+    # k=3). Unit factor variance determines the scale and factor correlation.
+    A = np.array([[0.8, 0.2], [0.8, 0.2], [0.2, 0.8], [0.2, 0.8]])
+    L, T = promax(A, k=k)
+    np.testing.assert_allclose(L, A**k * scale)
+    np.testing.assert_allclose(T.T @ T, [[1, correlation], [correlation, 1]])
+    np.testing.assert_allclose(L @ T.T, A)
 
+
+def test_promax_structural_zeros():
+    # Each indicator loads onto only one factor. Raising loadings to a
+    # positive power should preserve their zero entries without a 0/0.
+    A = np.array([[0.8, 0], [0.6, 0], [0, -0.8], [0, -0.6]])
+    with np.errstate(invalid="raise", divide="ignore"):
+        L, T = promax(A, k=0.5)
+    np.testing.assert_allclose(L, A)
+    np.testing.assert_allclose(T, np.eye(2))
+
+
+def test_rotateA_invalid_rotation_method_raises():
     A = np.eye(3)
     T = np.eye(3)
     with pytest.raises(ValueError, match="rotation_method"):

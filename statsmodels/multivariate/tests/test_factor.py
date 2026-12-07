@@ -194,7 +194,10 @@ def test_example_compare_to_R_output():
 
     results.rotate("equamax")  # Not the same as R fa
 
-    results.rotate("promax")  # Not the same as R fa
+    results.rotate("promax")
+    # Oblique rotation changes loadings, not the fitted common covariance.
+    cov = results.loadings @ results._corr_factors() @ results.loadings.T
+    assert_allclose(cov, results.loadings_no_rot @ results.loadings_no_rot.T)
 
     results.rotate("biquartimin")  # Not the same as R fa
 
