@@ -4,9 +4,16 @@ Created on Fri Mar 30 18:27:25 2012
 Author: Josef Perktold
 """
 
-from statsmodels.sandbox.stats.multicomp import MultiComparison, tukeyhsd
+import numpy as np
 
-__all__ = ["MultiComparison", "tukeyhsd"]
+from statsmodels.sandbox.stats.multicomp import (
+    MultiComparison,
+    TukeyHSDResults,
+    tukeyhsd,
+)
+from statsmodels.tools.validation import array_like, float_like, string_like
+
+__all__ = ["MultiComparison", "pairwise_tukeyhsd", "pairwise_tukeyhsd_from_stats", "tukeyhsd"]
 
 
 def pairwise_tukeyhsd(endog, groups, alpha=0.05, use_var="equal"):
@@ -37,6 +44,8 @@ def pairwise_tukeyhsd(endog, groups, alpha=0.05, use_var="equal"):
 
     See Also
     --------
+    pairwise_tukeyhsd_from_stats
+        Run the same comparisons from group summaries.
     MultiComparison
         Class for pairwise comparisons of multiple groups.
     tukeyhsd
@@ -83,5 +92,80 @@ def pairwise_tukeyhsd(endog, groups, alpha=0.05, use_var="equal"):
 
     """
 
-    return MultiComparison(endog, groups).tukeyhsd(alpha=alpha,
-                                                   use_var=use_var)
+    return MultiComparison(endog, groups).tukeyhsd(alpha=alpha, use_var=use_var)
+
+
+def pairwise_tukeyhsd_from_stats(
+    means, stds, nobs, *, groups=None, alpha=0.05, use_var="equal"
+):
+    """
+    Compare all pairs of independent group means using summary statistics.
+
+    Parameters
+    ----------
+    means : array_like
+        Sample mean of each group, in the desired comparison order.
+    stds : array_like
+        Within-group sample standard deviations, using a divisor of ``nobs - 1``.
+        These are not standard errors of the means.
+    nobs : array_like
+        Sample size of each group. Each size must be an integer of at least two.
+    groups : array_like, optional
+        Distinct group labels, in the same order as `means`. If omitted,
+        groups are labeled with consecutive integers starting at zero.
+    alpha : float, optional
+        Family-wise significance level, between zero and one.
+    use_var : {"equal", "unequal"}, optional
+        Use Tukey's HSD (Tukey-Kramer for unequal sample sizes) with a pooled
+        within-group variance, or Games-Howell with separate variances and
+        Welch-Satterthwaite degrees of freedom for each pair.
+
+    Returns
+    -------
+    TukeyHSDResults
+        The same pairwise results as `pairwise_tukeyhsd`. Observation-level
+        attributes `data` and `groups` are None because no raw data are used.
+
+    See Also
+    --------
+    pairwise_tukeyhsd : Perform the comparisons on individual observations.
+
+    Notes
+    -----
+    .. versionadded:: 0.16.0
+
+    Examples
+    --------
+    >>> from statsmodels.stats.multicomp import pairwise_tukeyhsd_from_stats
+    >>> res = pairwise_tukeyhsd_from_stats([3, 5, 8], [1, 2, 3], [8, 9, 7])
+    >>> res.meandiffs
+    array([2., 5., 3.])
+    """
+    means = array_like(means, "means", ndim=1)
+    stds = array_like(stds, "stds", ndim=1)
+    nobs = array_like(nobs, "nobs", ndim=1)
+    if not len(means) == len(stds) == len(nobs) or len(means) < 2:
+        raise ValueError("means, stds and nobs must have equal length of at least two")
+    if not np.all(np.isfinite(means)):
+        raise ValueError("means must be finite")
+    if not np.all(np.isfinite(stds) & (stds >= 0)):
+        raise ValueError("stds must be finite and nonnegative")
+    if not np.all(np.isfinite(nobs) & (nobs >= 2) & (nobs == np.floor(nobs))):
+        raise ValueError("sample sizes must be finite integers of at least two")
+    if groups is None:
+        groups = np.arange(len(means))
+    else:
+        groups = array_like(groups, "groups", ndim=1, dtype=None)
+        if len(groups) != len(means):
+            raise ValueError("groups must have the same length as means")
+        if len(np.unique(groups)) != len(groups):
+            raise ValueError("groups must have distinct labels")
+
+    alpha = float_like(alpha, "alpha")
+    if not 0 < alpha < 1:
+        raise ValueError("alpha must be in the range (0, 1)")
+    use_var = string_like(use_var, "use_var", options=("equal", "unequal"), lower=False)
+    variances = stds**2
+    if use_var == "equal":
+        variances = np.average(variances, weights=nobs - 1)
+    return TukeyHSDResults._from_group_stats(means, nobs, variances, groups, alpha)

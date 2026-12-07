@@ -73,7 +73,7 @@ from .meta_analysis import (
     effectsize_smd,
 )
 from .multicollinearity import collinear_index, vif, vif_ridge
-from .multicomp import tukeyhsd
+from .multicomp import pairwise_tukeyhsd_from_stats, tukeyhsd
 from .multitest import (
     NullDistribution,
     fdrcorrection,
@@ -298,6 +298,7 @@ __all__ = [
     "nonequivalence_poisson_2indep",
     "normal_ad",
     "omni_normtest",
+    "pairwise_tukeyhsd_from_stats",
     "pesaran_timmermann",
     "power_binom_tost",
     "power_equivalence_neginb_2indep",

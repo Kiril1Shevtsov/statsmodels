@@ -1028,3 +1028,94 @@ def test_dunnett_t3_zero_variance():
     assert not res.reject[undefined].any()
     assert np.isfinite(res.pvalues[~undefined]).all()
     assert np.isfinite(res.confint[~undefined]).all()
+
+
+@pytest.mark.parametrize("use_var", ["equal", "unequal"])
+@pytest.mark.parametrize("balanced", [False, True])
+def test_tukey_from_stats_matches_raw(use_var, balanced):
+    from statsmodels.stats.multicomp import pairwise_tukeyhsd_from_stats
+
+    samples = [[1, 2, 3], [3, 5, 9, 1], [-3, -1, 0, 1, 2]]
+    if balanced:
+        samples = [s[:3] for s in samples]
+    labels = ["z", "a", "q"]
+    sizes = [len(x) for x in samples]
+    means = [np.mean(x) for x in samples]
+    stds = [np.std(x, ddof=1) for x in samples]
+    res = pairwise_tukeyhsd_from_stats(
+        means, stds, sizes, groups=labels, use_var=use_var, alpha=0.1
+    )
+    raw = MultiComparison(
+        np.concatenate(samples), np.repeat(labels, sizes), group_order=labels
+    ).tukeyhsd(use_var=use_var, alpha=0.1)
+
+    for name in (
+        "meandiffs",
+        "pvalues",
+        "confint",
+        "std_pairs",
+        "q_crit",
+        "df_total",
+        "df_total_hsd",
+        "variance",
+    ):
+        assert_allclose(getattr(res, name), getattr(raw, name), rtol=1e-13)
+    pd.testing.assert_frame_equal(res.summary_frame(), raw.summary_frame())
+    assert str(res.summary()) == str(raw.summary())
+    assert (
+        "Tukey HSD" if use_var == "equal" else "Games-Howell"
+    ) in res.summary().title
+    assert res.data is None
+    assert res.groups is None
+    res._simultaneous_ci()
+    raw._simultaneous_ci()
+    assert_allclose(res.halfwidths, raw.halfwidths)
+
+
+@pytest.mark.parametrize("use_var", ["equal", "unequal"])
+def test_tukey_from_stats_two_groups(use_var):
+    from statsmodels.stats.api import pairwise_tukeyhsd_from_stats
+
+    # With two groups the adjusted test is the pooled or Welch t test.
+    means, stds, sizes = [5, 8], [1.2, 2.5], [10, 19]
+    res = pairwise_tukeyhsd_from_stats(means, stds, sizes, use_var=use_var)
+    ref = stats.ttest_ind_from_stats(
+        5, 1.2, 10, 8, 2.5, 19, equal_var=use_var == "equal"
+    )
+    assert_allclose(res.pvalues, [ref.pvalue], atol=1e-13)
+    assert_equal(res.groupsunique, [0, 1])
+    assert_allclose(res.meandiffs, [3])
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"stds": [1.0]}, "length"),
+        ({"stds": [-2.0, 1.0]}, "nonnegative"),
+        ({"nobs": [1, 2]}, "sample sizes"),
+        ({"nobs": [5, 2.5]}, "sample sizes"),
+        ({"means": [1, np.nan]}, "finite"),
+        ({"groups": ["x", "x"]}, "distinct"),
+        ({"groups": ["x"]}, "length"),
+        ({"alpha": 1.0}, "alpha"),
+        ({"use_var": "not-a-method"}, "use_var"),
+    ],
+)
+def test_tukey_from_stats_invalid(kwargs, message):
+    from statsmodels.stats.multicomp import pairwise_tukeyhsd_from_stats
+
+    inputs = {"means": [1, 2], "stds": [1, 1], "nobs": [5, 6], **kwargs}
+    with pytest.raises(ValueError, match=message):
+        pairwise_tukeyhsd_from_stats(**inputs)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_tukey_from_stats_simultaneous_plot(close_figures):
+    from statsmodels.stats.multicomp import pairwise_tukeyhsd_from_stats
+
+    labels = ["placebo", "active", "control"]
+    res = pairwise_tukeyhsd_from_stats([4, 5, 7], [1, 2, 3], [9, 10, 8], groups=labels)
+    fig = res.plot_simultaneous(comparison_name="active")
+    ticks = [entry.get_text() for entry in fig.axes[0].get_yticklabels()]
+    assert ticks[1:-1] == labels

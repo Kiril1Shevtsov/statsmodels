@@ -658,12 +658,12 @@ class TukeyHSDResults:
         Treatment group label for each pairwise comparison.
     group_c : ndarray
         Control group label for each pairwise comparison.
-    data : ndarray
-        Original response data from the `MultiComparison` instance.
-    groups : ndarray
-        Original group labels from the `MultiComparison` instance.
+    data : ndarray or None
+        Original response data, or None for summarized input.
+    groups : ndarray or None
+        Observation-level group labels, or None for summarized input.
     groupsunique : ndarray
-        Unique group labels from the `MultiComparison` instance.
+        Unique group labels in comparison order.
 
     """
 
@@ -683,6 +683,7 @@ class TukeyHSDResults:
         alpha=None,
         group_t=None,
         group_c=None,
+        group_summary=None,
     ):
         self._multicomp = mc_object
         self._results_table = results_table
@@ -698,10 +699,15 @@ class TukeyHSDResults:
         self.alpha = alpha
         self.group_t = group_t
         self.group_c = group_c
-        # Taken out of _multicomp for ease of access for unknowledgeable users
-        self.data = self._multicomp.data
-        self.groups = self._multicomp.groups
-        self.groupsunique = self._multicomp.groupsunique
+        self.data = None if mc_object is None else mc_object.data
+        self.groups = None if mc_object is None else mc_object.groups
+        if group_summary is None:
+            group_summary = (
+                mc_object.groupsunique,
+                mc_object.groupstats.groupmean,
+                mc_object.groupstats.groupnobs,
+            )
+        self.groupsunique, self._groupmeans, self._groupnobs = group_summary
 
         if np.size(df_total) > 1:  # or should it be np.isscalar
             # assume we have Games-Howell, unequal var case
@@ -709,8 +715,56 @@ class TukeyHSDResults:
         else:
             self._qcrit_hsd = q_crit
 
-        nobs_group = self._multicomp.groupstats.groupnobs
-        self.df_total_hsd = np.sum(nobs_group - 1)
+        self.df_total_hsd = np.sum(self._groupnobs - 1)
+
+    @classmethod
+    def _from_group_stats(cls, gmeans, gnobs, var_, labels, alpha, mc_object=None):
+        # Both raw and summarized inputs use the same test and result layout.
+        # res contains: 0:(idx1, idx2), 1:reject, 2:meandiffs, 3: std_pairs,
+        # 4:confint, 5:q_crit, 6:df_total, 7:reject2, 8: pvals
+        res = tukeyhsd(gmeans, gnobs, var_, df=None, alpha=alpha, q_crit=None)
+
+        resarr = np.array(
+            lzip(
+                labels[res[0][0]],
+                labels[res[0][1]],
+                np.round(res[2], 4),
+                np.round(res[8], 4),
+                np.round(res[4][:, 0], 4),
+                np.round(res[4][:, 1], 4),
+                res[1],
+            ),
+            dtype=[
+                ("group1", object),
+                ("group2", object),
+                ("meandiff", float),
+                ("p-adj", float),
+                ("lower", float),
+                ("upper", float),
+                ("reject", np.bool_),
+            ],
+        )
+        results_table = SimpleTable(resarr, headers=resarr.dtype.names)
+        method = "Tukey HSD" if np.ndim(var_) == 0 else "Games-Howell"
+        results_table.title = f"Multiple Comparison of Means - {method}, FWER={alpha:4.2f}"
+
+        return cls(
+            mc_object,
+            results_table,
+            res[5],  # q_crit, positional
+            reject=res[1],
+            meandiffs=res[2],
+            std_pairs=res[3],
+            confint=res[4],
+            df_total=res[6],
+            reject2=res[7],
+            variance=var_,
+            pvalues=res[8],
+            alpha=alpha,
+            group_t=labels[res[0][1]],
+            group_c=labels[res[0][0]],
+            group_summary=(labels, gmeans, gnobs),
+        )
 
     def __str__(self):
         return str(self._results_table)
@@ -776,8 +830,7 @@ class TukeyHSDResults:
         self.halfwidths = simultaneous_ci(
             q_crit_hsd,
             self.variance,
-            self._multicomp.groupstats.groupnobs,
-            self._multicomp.pairindices,
+            self._groupnobs,
         )
 
     # plot_simultaneous is not available for the results of dunnett_t3
@@ -876,7 +929,7 @@ class TukeyHSDResults:
             fig.set_size_inches(figsize)
         if getattr(self, "halfwidths", None) is None:
             self._simultaneous_ci()
-        means = self._multicomp.groupstats.groupmean
+        means = self._groupmeans
 
         sigidx = []
         nsigidx = []
@@ -919,13 +972,13 @@ class TukeyHSDResults:
             )
             ax1.plot(
                 [minrange[midx]] * 2,
-                [-1, self._multicomp.ngroups],
+                [-1, len(self.groupsunique)],
                 linestyle="--",
                 color="0.7",
             )
             ax1.plot(
                 [maxrange[midx]] * 2,
-                [-1, self._multicomp.ngroups],
+                [-1, len(self.groupsunique)],
                 linestyle="--",
                 color="0.7",
             )
@@ -954,7 +1007,7 @@ class TukeyHSDResults:
 
         ax1.set_title("Multiple Comparisons Between All Pairs (Tukey)")
         r = np.max(maxrange) - np.min(minrange)
-        ax1.set_ylim([-1, self._multicomp.ngroups])
+        ax1.set_ylim([-1, len(self.groupsunique)])
         ax1.set_xlim([np.min(minrange) - r / 10.0, np.max(maxrange) + r / 10.0])
         ylbls = [""] + self.groupsunique.astype(str).tolist() + [""]
         ax1.set_yticks(np.arange(-1, len(means) + 1))
@@ -1215,50 +1268,8 @@ class MultiComparison:
         else:  # use_var == "equal"
             var_ = np.var(self.groupstats.groupdemean(), ddof=len(gmeans))
 
-        # res contains: 0:(idx1, idx2), 1:reject, 2:meandiffs, 3: std_pairs,
-        # 4:confint, 5:q_crit, 6:df_total, 7:reject2, 8: pvals
-        res = tukeyhsd(gmeans, gnobs, var_, df=None, alpha=alpha, q_crit=None)
-
-        resarr = np.array(
-            lzip(
-                self.groupsunique[res[0][0]],
-                self.groupsunique[res[0][1]],
-                np.round(res[2], 4),
-                np.round(res[8], 4),
-                np.round(res[4][:, 0], 4),
-                np.round(res[4][:, 1], 4),
-                res[1],
-            ),
-            dtype=[
-                ("group1", object),
-                ("group2", object),
-                ("meandiff", float),
-                ("p-adj", float),
-                ("lower", float),
-                ("upper", float),
-                ("reject", np.bool_),
-            ],
-        )
-        results_table = SimpleTable(resarr, headers=resarr.dtype.names)
-        results_table.title = (
-            "Multiple Comparison of Means - Tukey HSD, " + f"FWER={alpha:4.2f}"
-        )
-
-        return TukeyHSDResults(
-            self,  # mc_object, attached as _multicomp
-            results_table,
-            res[5],  # q_crit, positional
-            reject=res[1],
-            meandiffs=res[2],
-            std_pairs=res[3],
-            confint=res[4],
-            df_total=res[6],
-            reject2=res[7],
-            variance=var_,
-            pvalues=res[8],
-            alpha=alpha,
-            group_t=self.groupsunique[res[0][1]],
-            group_c=self.groupsunique[res[0][0]],
+        return TukeyHSDResults._from_group_stats(
+            gmeans, gnobs, var_, self.groupsunique, alpha, mc_object=self
         )
 
     def dunnett_t3(self, alpha=0.05):

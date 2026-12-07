@@ -382,6 +382,7 @@ means when the variances differ across groups.
    :toctree: generated/
 
    pairwise_tukeyhsd
+   pairwise_tukeyhsd_from_stats
 
 .. module:: statsmodels.stats.multitest
    :synopsis: Multiple testing p-value and FDR adjustments
