@@ -153,3 +153,21 @@ class TestRegressionNM(GenRes):
     def test_ci_beta3(self):
         beta3ci = self.res1.conf_int_el(3, method="nm")
         assert_almost_equal(beta3ci, self.res2.test_ci_beta3, 6)
+
+
+@pytest.mark.parametrize("bad_side", ["lower", "upper"])
+def test_conf_int_el_rejects_discontinuous_profile(monkeypatch, bad_side):
+    # A bracketed solver can stop at an optimizer-induced jump even though
+    # the likelihood ratio is never equal to the critical value there.
+    res = OLS([0.0, 1.0, 2.0], [[1.0], [1.0], [1.0]]).fit()
+    center = res.params[0]
+
+    def profile(self, b0, *args, **kwargs):
+        delta = b0[0] - center
+        bad = delta < 0 if bad_side == "lower" else delta > 0
+        statistic = float((abs(delta) > 0.5) * 8) if bad else 8 * abs(delta)
+        return statistic, 0.0
+
+    monkeypatch.setattr(type(res._results), "el_test", profile)
+    with pytest.raises(ValueError, match=f"{bad_side} confidence limit"):
+        res.conf_int_el(0, lower_bound=center - 1, upper_bound=center + 1)

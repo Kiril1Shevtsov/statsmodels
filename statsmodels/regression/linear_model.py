@@ -4309,27 +4309,12 @@ class OLSResults(RegressionResults):
 
         Notes
         -----
-        This function uses brentq to find the value of beta where
-        test_beta([beta], param_num)[1] is equal to the critical value.
-
-        The function returns the results of each iteration of brentq at each
-        value of beta.
-
-        The current function value of the last printed optimization should be
-        the critical value at the desired significance level. For alpha=.05,
-        the value is 3.841459.
-
-        To ensure optimization terminated successfully, it is suggested to do
-        el_test([lower_limit], [param_num]).
-
-        If the optimization does not terminate successfully, consider switching
-        optimization algorithms.
-
-        If optimization is still not successful, try changing the values of
-        start_int_params.  If the current function value repeatedly jumps
-        from a number between 0 and the critical value and a very large number
-        (>50), the starting parameters of the interior minimization need
-        to be changed.
+        The limits are found by inverting the empirical likelihood-ratio
+        test. The profile statistic at each endpoint should match the
+        chi-square cutoff with one degree of freedom (about 3.841459 for
+        sig=0.05). If nuisance optimization produces a discontinuity that
+        makes a reported endpoint miss this cutoff, a ValueError is raised.
+        In this case, try the other optimization method.
 
         """
         r0 = stats.chi2.ppf(1 - sig, 1)
@@ -4350,9 +4335,24 @@ class OLSResults(RegressionResults):
                 - r0
             )
 
-        lowerl = optimize.brenth(f, lower_bound, self.params[param_num])
-        upperl = optimize.brenth(f, self.params[param_num], upper_bound)
-        #  ^ Seems to be faster than brentq in most cases
+        center = self.params[param_num]
+        limits = []
+        for side, left, right in (
+            ("lower", lower_bound, center),
+            ("upper", center, upper_bound),
+        ):
+            limit = optimize.brenth(f, left, right)
+            # Convergence in the parameter does not imply a small residual:
+            # nuisance optimization can make the profile jump across zero.
+            residual = f(limit)
+            if not np.isfinite(residual) or abs(residual) > 1e-6 + 1e-4 * r0:
+                raise ValueError(
+                    f"Could not determine the {side} confidence limit: the "
+                    "empirical likelihood-ratio statistic does not match "
+                    "the critical value. Try a different optimization method."
+                )
+            limits.append(limit)
+        lowerl, upperl = limits
         return (lowerl, upperl)
 
 
