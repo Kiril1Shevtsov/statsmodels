@@ -2761,8 +2761,7 @@ class Logit(BinaryModel):
         Returns
         -------
         pdf : ndarray
-            The value of the Logit probability mass function, PMF, for each
-            point of X. ``np.exp(-x)/(1+np.exp(-X))**2``
+            The logistic probability density at each point of X.
 
         Notes
         -----
@@ -2771,7 +2770,12 @@ class Logit(BinaryModel):
         .. math:: \\lambda\\left(x^{\\prime}\\beta\\right)=\\frac{e^{-x^{\\prime}\\beta}}{\\left(1+e^{-x^{\\prime}\\beta}\\right)^{2}}
         """
         X = np.asarray(X)
-        return np.exp(-X) / (1 + np.exp(-X)) ** 2
+        if X.dtype.kind in "biu":
+            X = X.astype(float)
+        # Choose the decaying exponential without taking the absolute value
+        # of complex inputs, which would break complex-step differentiation.
+        e = np.exp(np.where(X.real >= 0, -X, X))
+        return e / (1 + e) ** 2
 
     @cache_readonly
     def family(self):
@@ -2946,8 +2950,7 @@ class Logit(BinaryModel):
         .. math:: \\frac{\\partial^{2}\\ln L}{\\partial\\beta\\partial\\beta^{\\prime}}=-\\sum_{i}\\Lambda_{i}\\left(1-\\Lambda_{i}\\right)x_{i}x_{i}^{\\prime}
         """
         X = self.exog
-        L = self.predict(params)
-        return -np.dot(L * (1 - L) * X.T, X)
+        return np.dot(self.hessian_factor(params) * X.T, X)
 
     def hessian_factor(self, params):
         """
@@ -2964,8 +2967,7 @@ class Logit(BinaryModel):
             The Hessian factor, second derivative of log-likelihood function
             with respect to the linear predictor evaluated at `params`
         """
-        L = self.predict(params)
-        return -L * (1 - L)
+        return -self.pdf(self.predict(params, which="linear"))
 
     @Appender(DiscreteModel.fit.__doc__)
     def fit(
